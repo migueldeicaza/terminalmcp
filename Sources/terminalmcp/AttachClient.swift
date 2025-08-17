@@ -102,29 +102,33 @@ public class AttachClient {
     }
     
     private func handleOutput(sessionId: String) async throws {
-        //var lastPosition = 0
-        
-        while true {
-            do {
-                // Get new output since last read
-                let output = try await client.request(.stream(id: sessionId, sinceLast: true, stripAnsi: false))
-                
-                if !output.isEmpty {
-                    print(output, terminator: "")
+        // Register for real-time output events
+        await withCheckedContinuation { continuation in
+            client.registerEventHandler(event: "output") { event in
+                if case .output(let eventSessionId, let data) = event, eventSessionId == sessionId {
+                    print(data, terminator: "")
                     fflush(stdout)
                 }
-                
-                // Small delay to avoid overwhelming the server
-                try await Task.sleep(nanoseconds: 50_000_000) // 50ms
-                
-            } catch {
-                // If session no longer exists, exit
-                if error.localizedDescription.contains("not found") {
-                    break
+            }
+            
+            client.registerEventHandler(event: "exit") { event in
+                if case .exit(let eventSessionId, let exitCode) = event, eventSessionId == sessionId {
+                    print("\n[Process exited with code \(exitCode)]")
+                    continuation.resume()
                 }
-                
-                // For other errors, wait a bit and continue
-                try await Task.sleep(nanoseconds: 100_000_000) // 100ms
+            }
+            
+            // Get initial output to catch up
+            Task {
+                do {
+                    let initialOutput = try await client.request(.stream(id: sessionId, sinceLast: false, stripAnsi: false))
+                    if !initialOutput.isEmpty {
+                        print(initialOutput, terminator: "")
+                        fflush(stdout)
+                    }
+                } catch {
+                    // Ignore initial output errors
+                }
             }
         }
     }
